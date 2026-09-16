@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """企业微信 Windows 版 · 端到端测试 —— 跑全部命令, 逐个校验, 报告写到桌面。
-用法: python test_e2e.py <key_hex> [报告日期]
+用法: python -m decrypt.windows.run_test_impl [报告日期]
 """
 import contextlib
 import io
@@ -12,8 +12,11 @@ _H = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [_H, os.path.dirname(_H)]
 import wecom_win as W
 
-key = bytes.fromhex(sys.argv[1].strip())
-stamp = sys.argv[2] if len(sys.argv) > 2 else ""
+from decrypt.windows.key_cache import get_key
+
+# Match normal CLI behavior without exposing the key in command-line arguments.
+key = get_key()
+stamp = sys.argv[1] if len(sys.argv) > 1 else ""
 
 TESTS = [
     ("read", [], ["条", "messages.json"]),

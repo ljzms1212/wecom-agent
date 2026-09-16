@@ -10,7 +10,6 @@
 import sys
 import os
 import json
-import glob
 import platform
 import subprocess
 
@@ -37,15 +36,10 @@ if IS_MAC:
         r = subprocess.run([PY, LOCAL, sub, *a], capture_output=True, text=True, timeout=timeout)
         return r.stdout.strip(), r.stderr.strip(), r.returncode
 else:
-    WIN = os.path.join(HERE, "windows", "wecom_win.py")
-    _kf = glob.glob(os.path.join(HERE, "**", "wxwork_keys.json"), recursive=True)
-    KEY = ""
-    if _kf:
-        _d = json.load(open(_kf[0]))
-        KEY = list(_d.values())[0] if _d else ""
-
     def wl(sub, *a, timeout=180):
-        r = subprocess.run([PY, WIN, KEY, sub, *a], capture_output=True, text=True, timeout=timeout)
+        # The reader resolves its own account cache; secrets never enter test process arguments.
+        r = subprocess.run([PY, "-m", "decrypt.windows.wecom_win", sub, *a],
+                           cwd=os.path.dirname(HERE), capture_output=True, text=True, timeout=timeout)
         return r.stdout.strip(), r.stderr.strip(), r.returncode
 
 

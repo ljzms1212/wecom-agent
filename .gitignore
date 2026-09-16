@@ -31,3 +31,10 @@ decrypt/legacy/
 .sourcey/
 .runx/
 node_modules/
+
+# Private daily-work outputs and encrypted configuration must stay on this machine.
+/context.json
+/report.json
+/preview.md
+/outputs/
+*.dpapi

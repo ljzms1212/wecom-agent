@@ -37,10 +37,10 @@ def _local_module():
 
 
 def _win_key():
-    p = os.path.join(_HERE, "decrypt", "windows", "key.txt")
-    if not os.path.exists(p):
-        raise SystemExit("缺 key.txt(Windows),先跑 extract_raw_key + decrypt")
-    return bytes.fromhex(open(p).read().strip())
+    # Share CLI validation and current-user DPAPI storage; never load a plaintext key.txt.
+    from decrypt.windows.key_cache import get_key
+
+    return get_key()
 
 
 def _call(cmd, args):

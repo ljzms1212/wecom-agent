@@ -1,4 +1,4 @@
-# 企业微信 Windows 版 · key 提取 (PowerShell + 内嵌 C#, 免装 Python)
+﻿# 企业微信 Windows 版 · key 提取 (PowerShell + 内嵌 C#, Python 共用目录解析)
 # 扫 WXWork.exe 进程可写私有内存, 找 16 字节 wxSQLite3 key。
 # 校验算法 = Mac wxwork_crypto.quick_verify 的移植 (针对 message.db 页1)。
 # 常量(由 Mac 端算出, 见 windows/NOTES.md):
@@ -8,6 +8,14 @@
 #   后缀 SUF = 01000000 + "sAlT"(73416c54) 接在候选 key 后做 md5
 # 用法(我从 Mac 经 SSH): powershell -ExecutionPolicy Bypass -File find_key.ps1
 $ErrorActionPreference = 'Continue'
+
+# Resolve the same account as wecom_win.py before compiling or reading process memory.
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$venvPython = Join-Path $here '..\..\.venv\Scripts\python.exe'
+$python = if (Test-Path -LiteralPath $venvPython) { $venvPython } else { 'python' }
+$mdb = & $python -X utf8 "$here\wecom_paths.py" 2>&1
+if ($LASTEXITCODE -ne 0) { $mdb; exit 1 }
+$mdb = ($mdb | Out-String).Trim()
 
 $cs = @'
 using System;
@@ -114,16 +122,6 @@ Add-Type -TypeDefinition $cs -Language CSharp
 [KeyScan]::EnableDebug()
 
 # 动态读当前 message.db 页1 算校验靶(FRAG/CIPHER), 避免硬编码过期
-$mdb = $null
-foreach ($ud in (Get-ChildItem "C:\Users" -Directory -ErrorAction SilentlyContinue)) {
-    $wx = Join-Path $ud.FullName "Documents\WXWork"
-    if (-not (Test-Path $wx)) { continue }
-    foreach ($f in (Get-ChildItem $wx -Filter message.db -Recurse -Depth 3 -ErrorAction SilentlyContinue)) {
-        if ($f.FullName -match "\\Backup\\") { continue }
-        if (-not $mdb -or $f.Length -gt (Get-Item $mdb).Length) { $mdb = $f.FullName }
-    }
-}
-if (-not $mdb) { "NO_MESSAGE_DB"; exit }
 $h = New-Object byte[] 96
 $fsr = [System.IO.File]::Open($mdb,"Open","Read","ReadWrite"); $fsr.Read($h,0,96) | Out-Null; $fsr.Close()
 $FRAG   = $h[16..23]

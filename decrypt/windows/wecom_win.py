@@ -9,8 +9,8 @@
   stats          统计(发言排行/会话排行/类型/按小时/按天)
   todo           待办
 
-用法: python wecom_win.py <key_hex> <子命令> [参数]
-key 由 find_key.ps1 扫内存抓到。Windows 专属: CreateFileW 共享读(企微开着也能读)。
+用法: python -m decrypt.windows.wecom_win <子命令> [参数]
+密钥优先读取并验证 DPAPI 缓存，失效时扫描。Windows 专属: CreateFileW 共享读。
 """
 import csv
 import ctypes
@@ -29,6 +29,7 @@ sys.path[:0] = [_H, os.path.dirname(_H)]
 from wxwork_crypto import decrypt_database
 import export_wxwork as ex
 from media_export import copy_unique
+from wecom_paths import data_dir
 
 OUT = os.path.join(_H, "export")
 DEC = os.path.join(OUT, "dec")
@@ -68,11 +69,7 @@ def read_shared(path):
 
 
 def _data_dir():
-    m = sorted(glob.glob(r"C:\Users\*\Documents\WXWork\*\Data\message.db"),
-               key=os.path.getsize, reverse=True)
-    if not m:
-        sys.exit("没找到 message.db (企业微信装了吗/登录了吗?)")
-    return os.path.dirname(m[0])
+    return data_dir()
 
 
 def decrypt_db(name, key):
@@ -425,14 +422,14 @@ CMDS = {"read": cmd_read, "contacts": cmd_contacts, "conversations": cmd_convers
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[2] not in CMDS:
+    if len(sys.argv) < 2 or sys.argv[1] not in CMDS:
         print(__doc__)
         print("子命令:", ", ".join(CMDS))
         sys.exit(1)
-    key = bytes.fromhex(sys.argv[1].strip())
-    if len(key) != 16:
-        sys.exit("key 必须 16 字节(32 hex)")
-    CMDS[sys.argv[2]](key, sys.argv[3:])
+    from decrypt.windows.key_cache import get_key
+
+    # Keep key material in-process instead of passing it through the command line.
+    CMDS[sys.argv[1]](get_key(), sys.argv[2:])
 
 
 if __name__ == "__main__":

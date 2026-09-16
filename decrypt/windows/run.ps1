@@ -1,18 +1,16 @@
-# 企业微信 Windows 版 · 一键入口 —— find_key 抓 key → wecom_win 跑子命令
-# 用法: powershell -ExecutionPolicy Bypass -File run.ps1 <子命令> [参数]
-#   子命令: read | contacts [词] | conversations | search <词> | stats | todo
+﻿# 企业微信 Windows 入口：Python 内部校验缓存，失效时扫描，密钥不进入命令行。
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$venvPython = Join-Path $here '..\..\.venv\Scripts\python.exe'
+$python = if (Test-Path -LiteralPath $venvPython) { $venvPython } else { 'python' }
+$env:PYTHONUTF8 = '1'
 
-Write-Host "[1/2] 扫内存抓 key ..." -ForegroundColor Cyan
-$fk = & powershell -NoProfile -ExecutionPolicy Bypass -File "$here\find_key.ps1" 2>&1
-$m = [regex]::Match((($fk | Out-String)), "KEY=([0-9a-f]{32})")
-if (-not $m.Success) {
-    Write-Host "✗ 抓 key 失败:" -ForegroundColor Red
-    $fk
-    exit 1
+# 从仓库根目录启动模块，CLI 与 MCP 使用相同的密钥缓存模块。
+Push-Location (Join-Path $here '..\..')
+try {
+    & $python -X utf8 -m decrypt.windows.wecom_win @Rest
+    $resultCode = $LASTEXITCODE
+} finally {
+    Pop-Location
 }
-$key = $m.Groups[1].Value
-Write-Host "[2/2] key=$key → wecom_win $($Rest -join ' ')" -ForegroundColor Cyan
-$env:PYTHONUTF8 = "1"
-python -X utf8 "$here\wecom_win.py" $key @Rest
+exit $resultCode

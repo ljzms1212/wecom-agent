@@ -56,14 +56,24 @@ python3 decrypt/macos/wecom_local.py openfile <name-or-keyword>
 
 ## Windows workflow
 
-Install Python and `pycryptodome`, then use the PowerShell coordinator or the Python reader directly:
+Install the pinned Python dependencies from `requirements.txt`, then run from the repository root.
+For multiple accounts, set `WECOM_DATA_DIR` to the intended account's `Data` directory:
 
 ```powershell
+$env:WECOM_DATA_DIR = 'D:\path\to\WXWork\<account>\Data'
 powershell -ExecutionPolicy Bypass -File decrypt/windows/run.ps1 <command>
 powershell -ExecutionPolicy Bypass -File decrypt/windows/run_test.ps1
-powershell -ExecutionPolicy Bypass -File decrypt/windows/find_key.ps1
-python decrypt/windows/wecom_win.py <key> <command>
+.venv\Scripts\python.exe -m decrypt.windows.wecom_win <command>
 ```
+
+The first read scans for a database key and stores it under `%LOCALAPPDATA%\wecom-agent\keys\`
+using current-user Windows DPAPI encryption. Subsequent CLI and MCP calls validate the cached
+key against the first 4096 bytes of `message.db`; only a missing, corrupt, or stale cache triggers
+another scan. Each canonical account directory has a separate cache file. No plaintext `key.txt`
+is required, and keys are not passed as command-line arguments. MCP must receive the same
+`WECOM_DATA_DIR` environment variable as the CLI. Deleting the account's `.dpapi` cache file
+forces a fresh scan on the next call. DPAPI does not protect against programs already running
+as the same Windows user. Full database decryption still occurs during queries.
 
 ## Document and media behavior
 

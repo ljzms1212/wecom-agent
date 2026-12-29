@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from daily_work.extract import SHANGHAI, batches, cleanup_snapshots, day_window, load_snapshot, select_messages
+from daily_work.extract import SHANGHAI, batches, cleanup_snapshots, continuation_window, day_window, load_snapshot, select_messages
 from daily_work.report import validate
 from daily_work import storage
 
@@ -31,6 +31,69 @@ class DailyWorkTests(unittest.TestCase):
         start, end = day_window("2026-09-16", datetime(2026, 9, 16, 18, 30, tzinfo=SHANGHAI))
         self.assertEqual(end-start, 18*3600+30*60)
         self.assertEqual(datetime.fromtimestamp(start, SHANGHAI).hour, 0)
+
+    def test_continuation_spans_weekend_and_uses_committed_cutoff(self):
+        start, end = continuation_window("2026-09-18T08:00:00+08:00",
+                                         datetime(2026, 9, 21, 8, tzinfo=SHANGHAI))
+        self.assertEqual(end-start, 72*3600)
+        # Retrying extraction uses the same committed start, even after a failed run.
+        retried, _ = continuation_window("2026-09-18T08:00:00+08:00",
+                                         datetime(2026, 9, 21, 9, tzinfo=SHANGHAI))
+        self.assertEqual(start, retried)
+
+    def test_continuation_rejects_missing_naive_and_future_cutoffs(self):
+        now = datetime(2026, 9, 17, 8, tzinfo=SHANGHAI)
+        for cutoff in (None, "2026-09-16T08:00:00", "2026-09-17T08:00:00+08:00",
+                       "2026-09-18T08:00:00+08:00"):
+            with self.subTest(cutoff=cutoff), self.assertRaises(ValueError):
+                continuation_window(cutoff, now)
+
+    def test_adjacent_cross_day_intervals_have_no_gap_or_duplicate(self):
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.execute("CREATE TABLE message_table(message_id,conversation_id,sender_id,send_time,content_type,content)")
+        start, boundary = continuation_window("2026-09-16T18:54:06+08:00",
+                                              datetime(2026, 9, 17, 8, tzinfo=SHANGHAI))
+        end = boundary + 86400
+        stamps = [start, boundary-1, boundary, end-1, start*1000, boundary*1000-1,
+                  boundary*1000, end*1000-1, end, end*1000]
+        conn.executemany("INSERT INTO message_table VALUES (?,'conv','sender',?,0,'text')", enumerate(stamps))
+        first = {r[0] for r in select_messages(conn, start, boundary)}
+        second = {r[0] for r in select_messages(conn, boundary, end)}
+        self.assertFalse(first & second)
+        self.assertEqual(first | second, set(range(8)))
+
+    def test_latest_report_is_scoped_to_configured_account(self):
+        conn = MagicMock()
+        storage.latest_report(conn, "owner")
+        sql, args = conn.cursor.return_value.__enter__.return_value.execute.call_args.args
+        self.assertIn("WHERE account_id=%s", sql)
+        self.assertEqual(args, ("owner",))
+
+    def test_changed_watermark_blocks_incremental_save_without_advancing(self):
+        conn, cursor = self.database()
+        self.report["context_hash"] = "current"
+        self.manifest.update(coverage_mode="since_last_success", start="2026-09-15T08:00:00+08:00")
+        with patch.object(storage, "context", return_value={"context_hash": "current"}), \
+             patch.object(storage, "latest_report", return_value={"coverage_end": "2026-09-16T08:00:00+08:00", "snapshot_id": "other"}):
+            with self.assertRaisesRegex(ValueError, "coverage changed"):
+                storage.save(conn, self.report, self.manifest, [])
+        conn.rollback.assert_called_once()
+        conn.commit.assert_not_called()
+        self.assertFalse(any(call.args[0].startswith("INSERT") for call in cursor.execute.call_args_list))
+
+    def test_incremental_save_commits_coverage_with_report(self):
+        conn, cursor = self.database()
+        self.report["context_hash"] = "current"
+        self.manifest.update(coverage_mode="since_last_success", start="2026-09-15T08:00:00+08:00", limitations=[])
+        with patch.object(storage, "context", return_value={"context_hash": "current", "tasks": [], "links": []}), \
+             patch.object(storage, "latest_report", return_value={"coverage_end": self.manifest["start"], "snapshot_id": "previous"}):
+            storage.save(conn, self.report, self.manifest, [])
+        call = next(call for call in cursor.execute.call_args_list if call.args[0].startswith("INSERT INTO wecom_daily_report"))
+        payload = json.loads(call.args[1][-1])
+        self.assertEqual(payload["coverage_start"], self.manifest["start"])
+        self.assertEqual(payload["coverage_end"], self.manifest["cutoff"])
+        conn.commit.assert_called_once()
 
     def test_seconds_and_milliseconds_exclude_next_day(self):
         conn = sqlite3.connect(":memory:")

@@ -77,7 +77,18 @@ def cleanup_snapshots(root, now=None):
             directory.rmdir()
 
 
-def extract(day, root):
+def continuation_window(coverage_end, now=None):
+    """Resume committed coverage across days/weekends; never silently skip missing history."""
+    if not coverage_end:
+        raise ValueError("No successful report exists; establish an approved initial coverage first.")
+    start = datetime.fromisoformat(coverage_end)
+    end = now or datetime.now(SHANGHAI)
+    if start.tzinfo is None or end.tzinfo is None or int(end.timestamp()) <= int(start.timestamp()):
+        raise ValueError("Coverage must have time zones and advance beyond the last successful cutoff.")
+    return int(start.timestamp()), int(end.timestamp())
+
+
+def extract(day, root, *, window=None):
     """Create a local snapshot; never query another account or persist decrypted DB copies."""
     from decrypt.windows.key_cache import get_key
     from decrypt.windows.wecom_paths import data_dir
@@ -86,7 +97,7 @@ def extract(day, root):
 
     account_dir = Path(data_dir())
     account = account_dir.parent.name
-    start, end = day_window(day)
+    start, end = window if window is not None else day_window(day)
     key = get_key()
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -140,7 +151,7 @@ def extract(day, root):
                 })
         finally:
             conn.close()
-    snapshot_id = digest([account, day, end, messages])
+    snapshot_id = digest([account, day, start, end, messages])
     destination = root / snapshot_id
     destination.mkdir()
     batch_info = []
@@ -157,6 +168,8 @@ def extract(day, root):
         "limitations": ["Only locally synchronized main-database messages; WAL is not merged.",
                         "Binary messages use heuristic parsing; images, voice and attachments are not transcribed."],
     }
+    if window is not None:
+        manifest["coverage_mode"] = "since_last_success"
     path = destination / "manifest.json"
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return path

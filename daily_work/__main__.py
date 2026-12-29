@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 from . import storage
-from .extract import SHANGHAI, extract, load_snapshot
+from .extract import SHANGHAI, continuation_window, extract, load_snapshot
 from .report import render, validate
 
 
@@ -23,7 +23,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     read = sub.add_parser("extract")
-    read.add_argument("--date", default=datetime.now(SHANGHAI).date().isoformat())
+    period = read.add_mutually_exclusive_group()
+    period.add_argument("--date")
+    period.add_argument("--since-last-success", action="store_true")
     sub.add_parser("check-db")
     sub.add_parser("init-db")
     ctx = sub.add_parser("context")
@@ -38,7 +40,16 @@ def main():
     account = configured_account()
     if args.command == "extract":
         root = storage.config_path().parent / "work"
-        print(extract(args.date, root))
+        window = None
+        now = datetime.now(SHANGHAI)
+        if args.since_last_success:
+            conn = storage.connect()
+            try:
+                last = storage.latest_report(conn, account)
+                window = continuation_window(last["coverage_end"] if last else None, now)
+            finally:
+                conn.close()
+        print(extract(args.date or now.date().isoformat(), root, window=window))
         return
     if args.command in ("preview", "save"):
         manifest, messages = load_snapshot(args.manifest)

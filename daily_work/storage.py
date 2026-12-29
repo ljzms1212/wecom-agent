@@ -74,6 +74,13 @@ def initialize(conn):
     conn.commit()
 
 
+def latest_report(conn, account):
+    """Read only this account's committed watermark, not extraction or mail attempts."""
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT coverage_end,snapshot_id FROM wecom_daily_report WHERE account_id=%s ORDER BY coverage_end DESC LIMIT 1", (account,))
+        return cursor.fetchone()
+
+
 def _title(value):
     return re.sub(r"\s+", "", value or "").casefold()
 
@@ -90,6 +97,12 @@ def save(conn, report, manifest, items):
         current = context(conn, manifest["account"])
         if report.get("context_hash") != current["context_hash"]:
             raise ValueError("Review current database tasks before saving; context is absent or changed.")
+        if manifest.get("coverage_mode") == "since_last_success":
+            # The writer lock makes watermark validation and advancement one transaction.
+            last = latest_report(conn, manifest["account"])
+            if not last or (last["coverage_end"] != manifest["start"]
+                            and last["snapshot_id"] != manifest["snapshot_id"]):
+                raise ValueError("Successful coverage changed; extract and review the remaining interval again.")
         linked = {row["work_key"] for row in current["links"]}
         titles = {_title(row["标题"]) for row in current["tasks"]}
         inserted, skipped = [], []
@@ -119,6 +132,8 @@ def save(conn, report, manifest, items):
                        ("account", "date", "snapshot_id", "reviewed_batches", "summary", "context_hash")}
             payload.update(items=items, inserted_ids=inserted, skipped_titles=skipped,
                            limitations=manifest["limitations"])
+            if "start" in manifest:
+                payload.update(coverage_start=manifest["start"], coverage_end=manifest["cutoff"])
             cursor.execute("INSERT INTO wecom_daily_report (account_id,report_date,coverage_end,snapshot_id,message_count,report_json) VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE coverage_end=VALUES(coverage_end),snapshot_id=VALUES(snapshot_id),message_count=VALUES(message_count),report_json=VALUES(report_json)",
                            (manifest["account"], manifest["date"], manifest["cutoff"], manifest["snapshot_id"], manifest["message_count"], json.dumps(payload, ensure_ascii=False)))
         conn.commit()
